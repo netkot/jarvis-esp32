@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis — стенд голоса</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --accent: #2f6fde; --accent-ink: #ffffff; --rec: #d93a3a; --ok: #1f8a4c; --chip: #efede8;
+    --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141416; --panel: #1d1d20; --ink: #ececee; --muted: #9a9aa2; --line: #2e2e33;
+            --accent: #5b8ff0; --chip: #26262b; --shadow: none; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 20px 24px 0; max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+  nav { display: flex; gap: 4px; margin-top: 16px; border-bottom: 1px solid var(--line); }
+  nav button { background: none; border: 0; padding: 10px 14px; font: inherit; color: var(--muted);
+               cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  nav button.on { color: var(--ink); border-color: var(--accent); font-weight: 600; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 24px 60px; }
+  section { display: none; } section.on { display: block; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+           box-shadow: var(--shadow); margin-bottom: 16px; }
+  textarea { width: 100%; min-height: 72px; resize: vertical; font: inherit; color: var(--ink);
+             background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+  .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+         padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; cursor: pointer; }
+  select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+           border-radius: 8px; padding: 6px 8px; }
+  .spoken { color: var(--muted); font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .group-title { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+  .voice { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 8px 10px; cursor: pointer; user-select: none; }
+  .voice:hover { border-color: var(--accent); }
+  .voice.playing { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .voice .play { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none;
+                 background: var(--chip); font-size: 12px; }
+  .voice.playing .play { background: var(--accent); color: var(--accent-ink); }
+  .voice .name { font-weight: 600; font-size: 14px; }
+  .voice .meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .voice .star { margin-left: auto; color: var(--muted); font-size: 16px; padding: 0 2px; }
+  .voice .star.on { color: #e0a400; }
+  .rec { width: 96px; height: 96px; border-radius: 50%; border: 0; background: var(--rec); color: #fff;
+         font: 600 14px system-ui; cursor: pointer; box-shadow: var(--shadow); }
+  .rec.live { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--rec) 20%, transparent); } }
+  .rec-wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .results { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-top: 14px; }
+  .res { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--bg); }
+  .res .eng { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .res .txt { margin-top: 6px; font-size: 16px; }
+  .hist { margin-top: 18px; }
+  .hist .item { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .chat { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+  .msg { max-width: 80%; padding: 10px 12px; border-radius: 12px; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-ink); }
+  .msg.bot { align-self: flex-start; background: var(--chip); }
+  .msg .t { font-size: 12px; opacity: .75; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .err { color: var(--rec); font-size: 14px; margin-top: 8px; }
+  @media (max-width: 600px) { header, main { padding-left: 16px; padding-right: 16px; } .msg { max-width: 95%; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Jarvis — стенд голоса</h1>
+  <div class="sub">Локально: Silero v5 и Piper (озвучка), GigaAM и Whisper (распознавание), qwen3:8b (диалог).</div>
+  <nav>
+    <button data-tab="voices" class="on">Голоса</button>
+    <button data-tab="stt">Распознавание</button>
+    <button data-tab="chat">Диалог</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ГОЛОСА -->
+  <section id="voices" class="on">
+    <div class="panel">
+      <textarea id="tts-text">Добрый вечер! Таймер на 15 минут установлен. Сейчас 19:30, на улице +5°C, влажность 72%. Свет в гостиной выключен.</textarea>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="tts-norm" checked> Цифры → слова (Silero без этого их выбрасывает)</label>
+        <label class="chk"><input type="checkbox" id="tts-fav-only"> Только избранные ★</label>
+        <span style="flex:1"></span>
+        <button class="btn" id="tts-all">▶ Озвучить всеми по очереди</button>
+        <button class="btn" id="tts-stop" disabled>■ Стоп</button>
+      </div>
+      <div class="spoken" id="tts-spoken"></div>
+      <div class="err" id="tts-err"></div>
+    </div>
+    <div class="group-title">Silero v5 — <span id="n-silero">…</span></div>
+    <div class="grid" id="grid-silero"></div>
+    <div class="group-title">Piper — <span id="n-piper">…</span></div>
+    <div class="grid" id="grid-piper"></div>
+  </section>
+
+  <!-- РАСПОЗНАВАНИЕ -->
+  <section id="stt">
+    <div class="panel">
+      <div class="rec-wrap">
+        <button class="rec" id="stt-rec">Запись</button>
+        <div>
+          <div class="row" style="margin-top:0">
+            <label class="chk"><input type="checkbox" value="gigaam" class="stt-eng" checked> GigaAM v3</label>
+            <label class="chk"><input type="checkbox" value="whisper-small" class="stt-eng" checked> Whisper small</label>
+            <label class="chk"><input type="checkbox" value="whisper-turbo" class="stt-eng" checked> Whisper large-v3-turbo</label>
+          </div>
+          <div class="row">
+            <label class="chk"><input type="checkbox" id="stt-raw" checked> Сырой звук (без шумодава браузера — как на ESP32)</label>
+          </div>
+          <div class="hint">Нажмите и говорите, нажмите ещё раз — стоп. Или держите <b>пробел</b>.
+            Первый вызов модели дольше: она загружается.</div>
+        </div>
+      </div>
+      <div class="err" id="stt-err"></div>
+      <div id="stt-out"></div>
+    </div>
+  </section>
+
+  <!-- ДИАЛОГ -->
+  <section id="chat">
+    <div class="panel">
+      <div class="rec-wrap">
+        <button class="rec" id="chat-rec">Сказать</button>
+        <div>
+          <div class="row" style="margin-top:0">
+            <span class="hint">Распознавание</span>
+            <select id="chat-stt">
+              <option value="gigaam">GigaAM v3</option>
+              <option value="whisper-small">Whisper small</option>
+              <option value="whisper-turbo">Whisper large-v3-turbo</option>
+            </select>
+            <span class="hint">Голос</span>
+            <select id="chat-voice"></select>
+            <label class="chk"><input type="checkbox" id="chat-norm" checked> Цифры → слова</label>
+            <button class="btn" id="chat-reset">Новый диалог</button>
+          </div>
+          <div class="hint" style="margin-top:8px">Первая реплика дольше: загружается LLM.</div>
+        </div>
+      </div>
+      <div class="err" id="chat-err"></div>
+      <div class="chat" id="chat-log"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+// --- вкладки ---
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button, section").forEach((x) => x.classList.remove("on"));
+  b.classList.add("on"); $("#" + b.dataset.tab).classList.add("on");
+  store.set("tab", b.dataset.tab);
+});
+const lastTab = store.get("tab", "voices");
+document.querySelector(`nav button[data-tab="${lastTab}"]`)?.click();
+
+// --- голоса ---
+let favs = new Set(store.get("favs", []));
+let player = new Audio();
+let stopAll = false;
+
+function voiceCard(engine, voice) {
+  const id = `${engine}:${voice}`;
+  const el = document.createElement("div");
+  el.className = "voice"; el.dataset.id = id;
+  const label = voice.replace(/^ru_/, "");
+  el.innerHTML = `<div class="play">▶</div><div><div class="name">${label}</div><div class="meta">—</div></div>
+                  <span class="star ${favs.has(id) ? "on" : ""}" title="В избранное">★</span>`;
+  el.querySelector(".star").onclick = (e) => {
+    e.stopPropagation();
+    favs.has(id) ? favs.delete(id) : favs.add(id);
+    store.set("favs", [...favs]); e.target.classList.toggle("on"); applyFavFilter();
+  };
+  el.onclick = () => { stopAll = true; speak(engine, voice, el); };
+  return el;
+}
+
+async function speak(engine, voice, el) {
+  $("#tts-err").textContent = "";
+  document.querySelectorAll(".voice.playing").forEach((x) => x.classList.remove("playing"));
+  el.classList.add("playing");
+  try {
+    const r = await fetch("/api/tts", { method: "POST", body: JSON.stringify({
+      engine, voice, text: $("#tts-text").value, normalize: $("#tts-norm").checked }) });
+    if (!r.ok) throw new Error((await r.json()).error);
+    const ms = r.headers.get("X-Synth-Ms"), sec = r.headers.get("X-Audio-Sec");
+    const spoken = new TextDecoder().decode(Uint8Array.from(atob(r.headers.get("X-Spoken")), (c) => c.charCodeAt(0)));
+    $("#tts-spoken").textContent = $("#tts-norm").checked ? "Озвучено: " + spoken : "";
+    el.querySelector(".meta").textContent = `синтез ${ms} мс · ${sec} с`;
+    player.pause(); player = new Audio(URL.createObjectURL(await r.blob()));
+    await new Promise((res) => { player.onended = res; player.onpause = res; player.play(); });
+  } catch (e) { $("#tts-err").textContent = e.message; }
+  el.classList.remove("playing");
+}
+
+function applyFavFilter() {
+  const only = $("#tts-fav-only").checked;
+  document.querySelectorAll(".voice").forEach((el) => el.style.display = !only || favs.has(el.dataset.id) ? "" : "none");
+}
+$("#tts-fav-only").onchange = applyFavFilter;
+
+$("#tts-all").onclick = async () => {
+  stopAll = false; $("#tts-all").disabled = true; $("#tts-stop").disabled = false;
+  for (const el of document.querySelectorAll(".voice")) {
+    if (stopAll) break;
+    if (el.style.display === "none") continue;
+    const [engine, voice] = el.dataset.id.split(":");
+    el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    await speak(engine, voice, el);
+  }
+  $("#tts-all").disabled = false; $("#tts-stop").disabled = true;
+};
+$("#tts-stop").onclick = () => { stopAll = true; player.pause(); };
+
+let VOICES = { silero: [], piper: [] };
+fetch("/api/voices").then((r) => r.json()).then((v) => {
+  VOICES = v;
+  for (const eng of ["silero", "piper"]) {
+    $("#n-" + eng).textContent = `${v[eng].length} голосов`;
+    v[eng].forEach((voice) => $("#grid-" + eng).appendChild(voiceCard(eng, voice)));
+  }
+  applyFavFilter();
+  const sel = $("#chat-voice");
+  for (const eng of ["silero", "piper"]) {
+    const g = document.createElement("optgroup"); g.label = eng === "silero" ? "Silero" : "Piper";
+    v[eng].forEach((voice) => g.appendChild(new Option(voice.replace(/^ru_/, ""), `${eng}:${voice}`)));
+    sel.appendChild(g);
+  }
+  sel.value = store.get("chatVoice", "silero:ru_dmitriy");
+  sel.onchange = () => store.set("chatVoice", sel.value);
+});
+
+// --- запись микрофона → PCM 16 кГц int16 ---
+function recorder(button, onDone, rawCheckbox) {
+  let rec = null, stream = null, chunks = [];
+  async function start() {
+    const raw = rawCheckbox ? rawCheckbox.checked : true;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      channelCount: 1, echoCancellation: !raw, noiseSuppression: !raw, autoGainControl: !raw } });
+    chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(chunks);
+      const buf = await new AudioContext().decodeAudioData(await blob.arrayBuffer());
+      const off = new OfflineAudioContext(1, Math.ceil(buf.duration * 16000), 16000);
+      const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+      const f32 = (await off.startRendering()).getChannelData(0);
+      const i16 = new Int16Array(f32.length);
+      for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-1, Math.min(1, f32[i])) * 32767;
+      onDone(i16, blob);
+    };
+    rec.start(); button.classList.add("live"); button.dataset.label ??= button.textContent; button.textContent = "Стоп";
+  }
+  function stop() {
+    if (rec && rec.state === "recording") rec.stop();
+    button.classList.remove("live"); button.textContent = button.dataset.label;
+  }
+  const toggle = () => (rec && rec.state === "recording") ? stop() : start().catch((e) => alert("Микрофон: " + e.message));
+  button.onclick = toggle;
+  return { start, stop, toggle, live: () => rec && rec.state === "recording" };
+}
+
+// пробел — push-to-talk на активной вкладке
+const recs = {};
+let spaceDown = false;
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || spaceDown || e.target.tagName === "TEXTAREA") return;
+  const tab = store.get("tab", "voices"); if (!recs[tab]) return;
+  e.preventDefault(); spaceDown = true; recs[tab].start().catch((err) => alert(err.message));
+});
+document.addEventListener("keyup", (e) => {
+  if (e.code !== "Space" || !spaceDown) return;
+  spaceDown = false; const tab = store.get("tab", "voices"); recs[tab]?.stop();
+});
+
+// --- распознавание ---
+recs.stt = recorder($("#stt-rec"), async (pcm, blob) => {
+  $("#stt-err").textContent = "";
+  const engines = [...document.querySelectorAll(".stt-eng:checked")].map((x) => x.value);
+  if (!engines.length) return;
+  const item = document.createElement("div"); item.className = "item";
+  item.innerHTML = `<audio controls src="${URL.createObjectURL(blob)}" style="width:100%;max-width:420px"></audio>
+                    <div class="results">${engines.map((e) => `<div class="res" data-e="${e}"><div class="eng"><span>${e}</span><span>…</span></div><div class="txt hint">распознаю…</div></div>`).join("")}</div>`;
+  $("#stt-out").prepend(item);
+  try {
+    const r = await fetch("/api/stt?engines=" + engines.join(","), { method: "POST", body: pcm.buffer });
+    const data = await r.json(); if (data.error) throw new Error(data.error);
+    for (const res of data) {
+      const box = item.querySelector(`[data-e="${res.engine}"]`);
+      box.querySelector(".eng span:last-child").textContent =
+        `${res.ms} мс` + (res.load_ms ? ` (+загрузка ${(res.load_ms / 1000).toFixed(1)} с)` : "");
+      const t = box.querySelector(".txt"); t.classList.remove("hint"); t.textContent = res.text || "— пусто —";
+    }
+  } catch (e) { $("#stt-err").textContent = e.message; }
+}, $("#stt-raw"));
+
+// --- диалог ---
+recs.chat = recorder($("#chat-rec"), async (pcm) => {
+  $("#chat-err").textContent = "";
+  const [engine, voice] = $("#chat-voice").value.split(":");
+  const log = $("#chat-log");
+  const u = document.createElement("div"); u.className = "msg user"; u.textContent = "…"; log.prepend(u);
+  try {
+    const qs = new URLSearchParams({ stt: $("#chat-stt").value, engine, voice, normalize: $("#chat-norm").checked ? "1" : "0" });
+    const r = await fetch("/api/chat?" + qs, { method: "POST", body: pcm.buffer });
+    const d = await r.json(); if (d.error) throw new Error(d.error);
+    u.innerHTML = `${d.user || "— не распознано —"}<div class="t">${d.stt.engine} · ${d.stt.ms} мс</div>`;
+    if (!d.reply) return;
+    const b = document.createElement("div"); b.className = "msg bot";
+    b.innerHTML = `${d.reply}<div class="t">${d.model} · 1-й токен ${d.llm_first_ms} мс, ответ ${d.llm_ms} мс · ${engine} ${voice.replace(/^ru_/, "")} ${d.tts_ms} мс</div>`;
+    log.prepend(b);
+    player.pause(); player = new Audio("data:audio/wav;base64," + d.audio); player.play();
+  } catch (e) { u.remove(); $("#chat-err").textContent = e.message; }
+});
+$("#chat-reset").onclick = async () => { await fetch("/api/chat/reset", { method: "POST" }); $("#chat-log").innerHTML = ""; };
+</script>
+</body>
+</html>

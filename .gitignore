@@ -1,0 +1,34 @@
+# --- secrets: never commit ---
+.env
+.env.*
+firmware/terminal/secrets.h
+tuya/devices.json
+tuya/snapshot.json
+tuya/tinytuya.json
+tuya/tuya-raw.json
+
+# --- media, models, downloaded data ---
+music/
+music_unsorted/
+models/
+bench/stt/data/
+bench/*/out/
+firmware/terminal_models/*.bin
+
+# --- build output, logs, runtime state ---
+build/
+__pycache__/
+*.pyc
+.venv/
+venv/
+server/logs/
+firmware/ota/*.bin
+firmware/ota/manifest.json
+prototype/favorites.json
+
+# --- local notes, shortcuts, editors ---
+check.txt
+*.lnk
+.vscode/
+.idea/
+.claude/

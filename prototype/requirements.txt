@@ -1,0 +1,30 @@
+sounddevice>=0.4.6
+numpy>=1.26
+ollama>=0.3.0
+PyYAML>=6.0
+tinytuya>=1.13          # умный дом: реле Tuya по локальной сети (home.py)
+
+# STT по умолчанию — GigaAM v3 (stt.provider: gigaam).
+# torch с CUDA ставится отдельно под свою версию CUDA, напр.:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu118
+transformers>=4.45,<5     # на 5.x не проверялось; modeling_gigaam написан под 4.x
+hydra-core
+omegaconf
+sentencepiece
+
+# TTS по умолчанию — Silero v5 (tts.provider: silero), работает на том же torch.
+# Модель models/silero/v5_cis_base.pt качается вручную (см. README).
+num2words>=0.5.13        # цифры → слова: Silero цифры молча выбрасывает
+
+# STT-запасной — faster-whisper (stt.provider: whisper).
+faster-whisper>=1.0.3
+# CUDA-библиотеки для faster-whisper на Windows (cublas/cudnn).
+# stt.py сам добавляет их в PATH. Не нужны при whisper.device: cpu.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12
+
+# Облачные LLM (опционально — ставить только под выбранный провайдер).
+# llm.provider: openai  ->  pip install openai   + env OPENAI_API_KEY
+# llm.provider: gemini  ->  pip install google-genai + env GEMINI_API_KEY
+# openai
+# google-genai

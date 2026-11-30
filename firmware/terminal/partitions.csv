@@ -1,0 +1,10 @@
+# Jarvis terminal, 16 MB flash. "model" holds the ESP-SR wake word model
+# (firmware/terminal_models/srmodels_jarvis.bin), flashed once - see terminal_models/README.md.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x300000,
+app1,     app,  ota_1,   0x310000, 0x300000,
+model,    data, spiffs,  0x610000, 0x100000,
+ffat,     data, fat,     0x710000, 0x8E0000,
+coredump, data, coredump,0xFF0000, 0x10000,
