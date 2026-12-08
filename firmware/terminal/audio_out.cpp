@@ -233,11 +233,11 @@ void beep(int hz, int ms, int amp) {
   }
 }
 
-void chime(int hz, int ms, int amp) {
+void chime(int hz, int ms, int amp, bool voiceScaled) {
   uint32_t r = wantRate;
   int n = r * ms / 1000;
   float tau = n / 4.0f;                                       // ~-35 dB by the end
-  float a = amp * voiceGain;
+  float a = voiceScaled ? amp * voiceGain : amp;
   int16_t buf[AUDIO_CHUNK];
   for (int off = 0; off < n; off += AUDIO_CHUNK) {
     int m = min(AUDIO_CHUNK, n - off);

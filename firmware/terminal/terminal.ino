@@ -26,6 +26,9 @@
 // the button then raises the setup point "Jarvis-xxxx" (cyan centre pair) with a page for
 // Wi-Fi, PC address and keys (settings.cpp, NVS). The button again = leave without changes.
 //
+// Timers (timer.cpp): "поставь таймер на 5 минут"; due = chimes and yellow pixels blinking in a checkerboard,
+// silenced by the button or "Jarvis".
+//
 // Battery (battery.cpp): "сколько заряда" — the server answers from the BATTERY frame, the cloud
 // by the battery_state function. At 3.3 V "Батарея садится", at 3.2 V deep sleep until charged.
 
@@ -46,6 +49,7 @@
 #include "battery.h"
 #include "settings.h"
 #include "net.h"
+#include "timer.h"
 
 I2SClass mic;
 
@@ -138,6 +142,7 @@ void Turn::speaking() {
 
 void Turn::audio(const uint8_t *p, size_t n) {
   if (dropTts) return;
+  if (Timer::ringing() && srvState == Srv::MUSIC) return;   // the server's music waits out the chimes
   if (srvState == Srv::MUSIC) AudioOut::push(p, n);   // the server's music: its own volume
   else AudioOut::pushVoice(p, n);
   if (srvState == Srv::SPEAKING && lastAnswer && lastAnswerLen + n <= LAST_ANSWER_BYTES) {
@@ -206,6 +211,7 @@ static bool pttPressed() {
 }
 
 static bool startTurn() {
+  Timer::silence(false);                       // the turn resumes the music it paused itself
   if (!Router::connected()) {
     AudioOut::beep(294, 250);                // neither server nor cloud: low error tone
     return false;
@@ -231,10 +237,11 @@ static bool startTurn() {
 // during Jarvis's own answer (it says its name) or while a turn is in progress.
 static bool wakeArmed() {
   static bool was = false;
-  bool quiet = srvState == Srv::IDLE && !AudioOut::busy();
+  // a ringing timer: "Jarvis" silences it (heard over the chimes, as over music)
+  bool quiet = (srvState == Srv::IDLE && !AudioOut::busy()) || Timer::ringing();
   bool armed = wakeOk && Router::connected() && !recording && !listening && !followUpDue &&
                (quiet || srvState == Srv::MUSIC) && toneStep < 0;
-  bool music = srvState == Srv::MUSIC;
+  bool music = srvState == Srv::MUSIC || Timer::ringing();
   if (wakeOk && music != wakeMusicThr) {        // only the threshold changes, not the audio input
     wakeMusicThr = music;
     Wake::setThreshold(music ? wakeThrMusic : wakeThr);
@@ -473,6 +480,7 @@ static void showStatus() {
   if (Net::portalActive()) Led::breathe(0, BREATHE_MS, 0, 30, 30);       // cyan: setup point
   else if (WiFi.status() != WL_CONNECTED) Led::solid(blink ? 40 : 0, 0, 0);
   else if (!Router::connected()) Led::breathe(0, BREATHE_MS, 30, 20, 0);   // yellow, no pause
+  else if (Timer::ringing()) Led::alarm();
   else if (wakeHitAt && millis() - wakeHitAt < 300) Led::solid(40, 40, 40);  // test-mode hit
   else if (recording) Led::scanner();
   else if (listening) Led::solid(8, 0, 0);
@@ -561,6 +569,7 @@ void loop() {
   bool ptt = pttPressed();
   if (ptt && !pttWas) {
     if (Net::offered()) Net::startPortal();  // no Wi-Fi and the terminal has offered the setup
+    else if (Timer::ringing()) Timer::silence();  // a ringing timer: the button only silences it
     else if (recording) endNow = true;            // second press: send right away
     else {                                     // over music too: like "Jarvis", the server pauses it
       listening = false;                       // the button wins over a pending follow-up
@@ -573,7 +582,7 @@ void loop() {
   Ota::checkRollback();
   if (Ota::pending() && srvState == Srv::IDLE && !recording && !listening && !followUpDue &&
       !AudioOut::busy() && toneStep < 0) {
-    Led::solid(0, 0, 40);                      // blue: updating (blocks ~15 s, then reboots)
+    Led::absorb(0);                            // blue lights run into the centre: updating (~15 s, then reboots)
     Ota::install();                            // back here only if it failed
   }
 
@@ -615,6 +624,8 @@ void loop() {
       recording = endNow = followTurn = false;
     }
   }
+  Timer::loop(!recording && (srvState == Srv::IDLE || srvState == Srv::MUSIC) && !ttsOpen && toneStep < 0);
+  if (Timer::ringing()) listening = followUpDue = false;   // no follow-up over the chimes
   serialCommands();
   toneTest();
   Battery::loop(srvState == Srv::IDLE && !ttsOpen && !recording && !listening && !followUpDue &&

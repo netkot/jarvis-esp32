@@ -42,7 +42,7 @@ const size_t IN_CAP = 16 * 1024;           // MP3 input (a frame is at most ~1.4
 // Loudness: the server runs ffmpeg loudnorm (I=-24, TP=-3); here a slow AGC to the same
 // average (-24 dBFS RMS) and a soft knee at -3 dBFS. Gain then as server/music.py.
 const float TARGET_RMS = 2065, KNEE = 23200;
-const float MAX_GAIN = 1.4f, MIN_GAIN = 0.25f, STEP = 1.4125f;   // 3 dB
+const float MAX_GAIN = 1.4f, MIN_GAIN = 0.07f, STEP = 1.4125f;   // 3 dB
 
 // What is on: radio stations found, or library tracks (Library numbers) in playing order
 enum Source : uint8_t { RADIO, TRACKS };
@@ -56,12 +56,14 @@ bool loopQueue = false;
 volatile int current = -1;                 // station / queue position playing
 
 // loop() -> task. The task does every stream operation; loop() waits for a command to finish.
-enum Cmd : uint8_t { NONE, OPEN_FROM, ADVANCE, CLOSE };
+enum Cmd : uint8_t { NONE, OPEN_FROM, ADVANCE, BACK, CLOSE };
 volatile Cmd cmd = NONE;
 volatile int cmdArg = 0;
 volatile bool cmdOk = false;
 enum State : uint8_t { OFF, WAITING, PLAYING };
 volatile State state = OFF;
+bool heldOn = false;                       // paused by request ("пауза"): resume() leaves it
+uint32_t heldAt = 0;
 volatile int ended = 0;                    // finished(): 1 ran out, 2 lost
 SemaphoreHandle_t feedLock;                // held while pushing: pause() waits for it
 
@@ -402,11 +404,21 @@ bool advance() {
   return openFrom(i);
 }
 
+// The one before the current (skipping any that won't open); on the first one — it again,
+// from the start. Shuffled anew each round, so the round before is not reachable.
+bool back() {
+  closeStream();
+  for (int i = current - 1; i >= 0; i--)
+    if (openItem(i)) return true;
+  return openFrom(max((int)current, 0));
+}
+
 void task(void *) {
   for (;;) {
     if (cmd != NONE) {
       if (cmd == OPEN_FROM) cmdOk = openFrom(cmdArg);
       else if (cmd == ADVANCE) cmdOk = advance();
+      else if (cmd == BACK) cmdOk = back();
       else closeStream();
       cmd = NONE;
       continue;
@@ -464,6 +476,7 @@ bool run(Cmd c, int arg = 0) {
 void off() {
   Music::pause();
   state = OFF;
+  heldOn = false;
   run(CLOSE);
   current = -1;
   resumeAt = 0;
@@ -682,10 +695,23 @@ String Music::playTracks(const Library::Match &m) {
 
 String Music::next() {
   if (state == OFF || current < 0) return "";
+  heldOn = false;                              // "дальше" on a pause: play
   pause();
   state = WAITING;
   bool ok = source == TRACKS ? run(ADVANCE) : (run(CLOSE), run(OPEN_FROM, current + 1));
   if (!ok) {
+    off();
+    return "";
+  }
+  return itemName(current);
+}
+
+String Music::previous() {
+  if (state == OFF || current < 0) return "";
+  heldOn = false;
+  pause();
+  state = WAITING;
+  if (!run(BACK)) {
     off();
     return "";
   }
@@ -711,7 +737,7 @@ void Music::pause() {
 }
 
 bool Music::resume() {
-  if (state == OFF) return false;
+  if (state == OFF || heldOn) return false;
   state = PLAYING;
   return true;
 }
@@ -733,7 +759,28 @@ int Music::changeVolume(bool louder) {
   return setVolume(pctOf(louder ? gain * STEP : gain / STEP));
 }
 
+bool Music::hold() {
+  if (state == OFF) return false;
+  pause();
+  state = WAITING;
+  heldOn = true;
+  heldAt = millis();
+  Serial.println("[music] paused");
+  return true;
+}
+
+bool Music::release() {
+  heldOn = false;
+  return resume();
+}
+
+bool Music::held() { return heldOn; }
+
 int Music::finished() {
+  if (heldOn && millis() - heldAt > MUSIC_HOLD_MS) {   // paused and forgotten: off, quietly
+    Serial.println("[music] paused too long: off");
+    off();
+  }
   int e = ended;
   ended = 0;
   if (e) Library::setInUse(false);

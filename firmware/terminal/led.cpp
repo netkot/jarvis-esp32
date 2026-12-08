@@ -117,6 +117,33 @@ void solid(uint8_t r, uint8_t g, uint8_t b) {
   show();
 }
 
+// Timer due: yellow in a checkerboard, odd pixels and even ones in turn (1, 3, 5, 7 / 2, 4, 6, 8).
+void alarm() {
+  int phase = (millis() / 300) % 2;
+  clear();
+  for (int i = phase; i < COUNT; i += 2) set(i, 70, 50, 0);
+  show();
+}
+
+// Firmware update: blue lights run in from both edges and are swallowed by the centre, which
+// glows brighter as the image comes in (progress 0..1). Comets with a tail towards the edge.
+void absorb(float progress) {
+  const uint32_t PERIOD = 700;
+  float p = (millis() % PERIOD) / (float)PERIOD;
+  float pos = (COUNT / 2 - 1) * (1 - p) - 0.5f * p;        // edge (3) -> just past the centre
+  float glow = 0.12f + 0.5f * constrain(progress, 0.0f, 1.0f);
+  float gulp = p > 0.85f ? (p - 0.85f) / 0.15f : 0;         // the centre flares as it swallows
+  clear();
+  for (int d = 0; d < COUNT / 2; d++) {
+    float dist = d - pos;                                   // > 0: behind the head (the tail)
+    float v = dist >= 0 ? max(0.0f, 1 - dist / 1.6f) : max(0.0f, 1 + dist * 3);
+    if (d == 0) v = max(v, glow + 0.4f * gulp);
+    v = min(v, 1.0f);
+    mirror(d, 0, (uint8_t)(14 * v * v), (uint8_t)(70 * v));
+  }
+  show();
+}
+
 // Dark for darkMs, then the centre pair blink in turn in colour (r, g, b): each pixel
 // glows in its own half of blinkMs and fades out as the other one fades in.
 void breathe(uint32_t darkMs, uint32_t blinkMs, uint8_t r, uint8_t g, uint8_t b) {

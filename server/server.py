@@ -41,6 +41,7 @@ import led  # noqa: E402
 import battery  # noqa: E402
 import skills  # noqa: E402
 import ota  # noqa: E402
+import timer  # noqa: E402
 import radio  # noqa: E402
 import youtube  # noqa: E402
 
@@ -96,6 +97,7 @@ async def handler(ws, engine: Engine):
     llm = None                            # сессия появляется с HELLO
     audio_buf = bytearray()
     bat: dict = {}                        # последний кадр BATTERY (пусто — терминал не шлёт)
+    tmr: dict = {}                        # последний кадр TIMERS + at / rang_at (timer.py)
     send_q: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
     sender = asyncio.create_task(_sender(ws, send_q))
@@ -149,6 +151,12 @@ async def handler(ws, engine: Engine):
             elif mtype == P.BATTERY:
                 bat.clear()
                 bat.update(P.parse_json(payload))
+            elif mtype == P.TIMERS:
+                t = P.parse_json(payload)
+                if t.get("ringing") and not tmr.get("ringing"):
+                    print(f"  ⏰ '{terminal_id}': таймер звенит")
+                    tmr["rang_at"] = time.monotonic()
+                tmr.update(t, at=time.monotonic())
             elif mtype == P.AUDIO:
                 if not audio_buf and player.playing:
                     player.pause()        # «Джарвис» поверх музыки: терминал уже пишет вопрос
@@ -167,7 +175,7 @@ async def handler(ws, engine: Engine):
                 busy = True
                 try:
                     await loop.run_in_executor(
-                        EXECUTOR, _process_turn, engine, llm, pcm, push, player, bat
+                        EXECUTOR, _process_turn, engine, llm, pcm, push, player, bat, tmr
                     )
                 finally:
                     busy = False
@@ -193,7 +201,12 @@ async def _sender(ws, send_q: asyncio.Queue):
 
 
 def _resume_music(engine: Engine, push, player: Music):
-    """Музыка играет дальше после вопроса (терминал своё кольцо уже сбросил)."""
+    """Музыка играет дальше после вопроса (терминал своё кольцо уже сбросил).
+    На паузе («пауза») — стоит дальше: терминалу конец потока и покой."""
+    if player.held:
+        push(P.frame(P.TTS_END))
+        push(P.jframe(P.STATE, {"state": "idle"}))
+        return
     push(P.jframe(P.STATE, {"state": "music", "tts_rate": engine.tts_rate, "volume": player.percent}))
     player.resume()
 
@@ -243,6 +256,17 @@ def _music_turn(cmd: str, arg, engine: Engine, push, player: Music, playing: boo
         print(f"  🎵 громкость {player.percent}% (gain {player.gain:.2f})")
         _resume_music(engine, push, player)
         return None
+    if cmd == "pause":
+        if player.held:
+            return "Музыка и так на паузе."
+        player.hold()
+        print("  🎵 пауза")
+        return "Пауза."                   # после ответа _resume_music оставит её стоять
+    if cmd == "resume":
+        player.release()
+        print("  🎵 продолжаю")
+        _resume_music(engine, push, player)
+        return None
     if cmd == "stop":
         player.stop()
         return "Выключил музыку." if playing else "Музыка не играет."
@@ -256,8 +280,12 @@ def _music_turn(cmd: str, arg, engine: Engine, push, player: Music, playing: boo
             first = m.tracks[0]
             return f"Включаю {first.artist}, {first.title}." if first.artist else f"Включаю {first.title}."
         return f"Включаю {m.name}." if m.kind in ("artist", "album", "playlist", "genre") else "Включаю."
+    if cmd in ("next", "prev"):         # «дальше» / «назад» на паузе — играть; громкость — стоять
+        player.release()
     if cmd == "next":
         player.next()
+    elif cmd == "prev":
+        player.previous()
     elif not (player.louder() if cmd == "louder" else player.quieter()):
         return "Громче нельзя." if cmd == "louder" else "Тише нельзя."
     else:
@@ -287,7 +315,8 @@ def _library_cmd(arg: dict, engine: Engine, llm: Llm) -> tuple[str | None, objec
     return None, None
 
 
-def _process_turn(engine: Engine, llm: Llm, pcm: bytes, push, player: Music, bat: dict | None = None):
+def _process_turn(engine: Engine, llm: Llm, pcm: bytes, push, player: Music, bat: dict | None = None,
+                  tmr: dict | None = None):
     """Блокирующий конвейер STT→LLM→TTS (выполняется в потоке executor)."""
     t_end = time.time()
     playing = player.playing   # с первого кадра вопроса плеер на паузе (handler)
@@ -308,10 +337,13 @@ def _process_turn(engine: Engine, llm: Llm, pcm: bytes, push, player: Music, bat
     # Справка, музыка и эффект ленты — по словам, без LLM (как умный дом в home.py)
     help_topic = skills.topic(text)
     bat_cmd = not help_topic and battery.command(text)
-    led_cmd = None if help_topic or bat_cmd else led.command(text)
+    timer_cmd = None if help_topic or bat_cmd or tmr is None else timer.command(text, tmr)
+    if timer_cmd and "left" not in tmr:  # прошивка без таймера
+        timer_cmd = None
+    led_cmd = None if help_topic or bat_cmd or timer_cmd else led.command(text)
     voice_cmd = (None if help_topic or bat_cmd or led_cmd or player.voice is None
                  else voice_command(text, playing, player.voice))
-    music_cmd = None if help_topic or bat_cmd or led_cmd or voice_cmd else music_command(text, playing)
+    music_cmd = None if help_topic or bat_cmd or led_cmd or voice_cmd else music_command(text, playing, player.held)
     cmd, arg = music_cmd or (None, None)
     if cmd == "library":
         cmd, arg = _library_cmd(arg, engine, llm)
@@ -322,6 +354,17 @@ def _process_turn(engine: Engine, llm: Llm, pcm: bytes, push, player: Music, bat
     elif bat_cmd:
         said = battery.reply(bat, battery.asks_volts(text))
         print(f"  🔋 {bat or 'терминал не шлёт заряд'}")
+        replies = iter([said])
+    elif timer_cmd:                       # таймер живёт на терминале: ему кадр, нам — ответ
+        tcmd, sec = timer_cmd
+        said = timer.reply(tcmd, sec, tmr)
+        if tcmd == "add" and sec:
+            push(P.jframe(P.TIMER, {"add": sec}))
+        elif tcmd == "cancel":
+            push(P.jframe(P.TIMER, {"cancel": True}))
+        elif tcmd == "stop":
+            tmr.pop("rang_at", None)
+        print(f"  ⏰ {tcmd} {sec or ''}")
         replies = iter([said])
     elif led_cmd:                         # терминал всё сделает сам; под музыкой — молча, ответ виден
         push(P.jframe(P.LED, led_cmd))

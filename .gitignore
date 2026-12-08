@@ -10,6 +10,7 @@ tuya/tuya-raw.json
 # --- media, models, downloaded data ---
 music/
 music_unsorted/
+music_new/
 models/
 bench/stt/data/
 bench/*/out/

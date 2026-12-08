@@ -19,7 +19,7 @@ int level();    // peak (0..32767, before volume) of the chunk now playing, for 
 // Signal tones. A pure tone has far more average power than speech at the same peak,
 // so they stay at the old loudness (12000 at 30% = 24000 at 15%) — louder ones crackle.
 void beep(int hz, int ms, int amp = 5500);   // amp is before PLAY_VOLUME: sines crackle before speech does
-void chime(int hz, int ms, int amp = 5500);  // bell-like: sharp attack, exponential decay
+void chime(int hz, int ms, int amp = 5500, bool voiceScaled = true);  // bell-like: sharp attack, exponential decay
 void silence(int ms);
 // Volume (percent), speaker high-pass and peak limit (percent of full scale, 0 = off);
 // start from PLAY_VOLUME / PLAY_HPF_HZ / PLAY_LIMIT.

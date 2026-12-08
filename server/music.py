@@ -49,10 +49,12 @@ CHUNK_S = 0.1         # длина одного кадра TTS_AUDIO
 # голоса Silero: на gain 1.0 среднее ~−28 дБ, пики ~−10 дБ полной шкалы.
 LOUDNORM = "loudnorm=I=-24:TP=-3"
 STEP = 10 ** (3 / 20)  # «громче»/«тише» — на 3 дБ
-MIN_GAIN = 0.25
+MIN_GAIN = 0.07          # 5 % от max_gain 1.4, ≈ −26 дБ от потолка
 PREBUF_S = 2.0        # радио: столько накопить перед отправкой (и держать на паузе)
 OPEN_TIMEOUT_S = 7.0  # станция не дала звука за это время — следующая (живые: ~1 с, cast.brg.ua: ~4 с)
 MAX_TRIES = 5         # столько станций пробовать подряд
+HOLD_S = 30 * 60       # на паузе дольше — выключить (поток держит ffmpeg и соединение)
+HISTORY = 50          # столько сыгранных треков помнить для «предыдущей»
 # Поток: переподключаться при обрыве, а зависший без данных 10 с — закрыть
 STREAM_IN = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
              "-rw_timeout", "10000000"]
@@ -98,10 +100,21 @@ _STOP = re.compile(rf"^(?:выключи|выключай|останови|уб�
 # только пока музыка играет: «стоп» без музыки — не команда. Реплика целиком из этих
 # слов: «стоп», «стоп-стоп», «всё, стоп», «стоп музыка», «выключи её», «остановись»
 _STOP_WORDS = {"стоп", "стой", "хватит", "достаточно", "выключи", "выключай", "выруби", "останови",
-               "остановись", "пауза", "замолчи", "тихо", "заткнись"}
+               "остановись", "замолчи", "тихо", "заткнись"}
+# «пауза», «поставь на паузу», «поставь музыку на паузу», «приостанови» — с продолжением
+_PAUSE = re.compile(rf"^(?:(?:поставь|поставить|включи|нажми|сделай)\s+)?(?:(?:{_MUSIC}|радио|ее|его)\s+)?на\s+паузу$"
+                    r"|^пауз[аеу](?:\s+(?:музыки|радио|песни))?$|^(?:приостанови|приостановить|притормози)(?:\s+\w+)?$")
+# пока на паузе: «продолжи», «играй дальше», «сними с паузы», «включи (музыку) обратно», «включи»
+_RESUME = re.compile(rf"^(?:продолжи|продолжай|продолжить|возобнови)(?:\s+(?:играть|музыку|воспроизведение|радио|песню))?$"
+                     rf"|^(?:играй|играть|сыграй|пой)\s+дальше$|^(?:сними|снять|убери)\s+(?:с\s+паузы|паузу)$"
+                     rf"|^{_ON}(?:\s+(?:{_MUSIC}|ее|его))?(?:\s+(?:обратно|снова|опять|дальше))?$|^отомри$")
 _STOP_EXTRA = {"музыка", "музыку", "радио", "ее", "это", "все", "всем"}
 _NEXT = re.compile(rf"^(?:(?:включи|поставь|переключи)\s+)?(?:следующ\w*|другую|другой|дальше)(?:\s+{_MUSIC})?$"
                    rf"|^переключи(?:\s+{_MUSIC})?$")
+# «предыдущий трек», «прошлую песню», «верни прошлую станцию», «назад», «вернись»
+_PREV_OF = r"(?:песн\w*|трек\w*|композици\w*|станци\w*|музык\w*|радио)"
+_PREV = re.compile(rf"^(?:(?:включи|поставь|переключи|верни|давай)\s+)?(?:(?:на\s+)?(?:предыдущ\w*|прошл\w*)"
+                   rf"(?:\s+{_PREV_OF})?|назад)$|^(?:вернись|верни)(?:\s+назад)?$")
 _LOUDER = re.compile(r"^(?:громче|погромче|прибавь|прибавь\s+(?:громкость|звук)|увеличь\s+громкость)(?:\s+музыку)?$")
 _QUIETER = re.compile(r"^(?:тише|потише|убавь|убавь\s+(?:громкость|звук)|уменьши\s+громкость)(?:\s+музыку)?$")
 # «громкость 70», «громкость на 100 процентов», «поставь громкость пятьдесят», «максимальная громкость»
@@ -158,17 +171,21 @@ def _norm(text: str) -> str:
     return " ".join(_FILLER.sub(" ", t).split())
 
 
-def command(text: str, playing: bool) -> tuple[str, float | str | None] | None:
+def command(text: str, playing: bool, held: bool = False) -> tuple[str, float | str | None] | None:
     """(команда, аргумент) или None — команда музыке в реплике целиком.
 
     Команды: play, favorites (избранное), fav_add / fav_remove (то, что играет), fav_clear, youtube (аргумент — запрос), radio (запрос станции, '' = по умолчанию),
     library (dict: q — что искать, hint — library.find, strict, youtube — запрос, если в
-    библиотеке нет; None — тогда это не музыка), stop, next, louder, quieter, volume (доля
+    библиотеке нет; None — тогда это не музыка), stop, pause, resume (held — на паузе), next, prev, louder, quieter, volume (доля
     0..1 от потолка громкости или 'default').
     Пока музыка не играет, распознаются только «включи музыку/радио/…» и «выключи
     музыку»: «тише» и «дальше» без музыки — обычные реплики для LLM.
     """
     t = _norm(text)
+    if held and _RESUME.match(t):           # «включи музыку» на паузе — продолжить, а не заново
+        return "resume", None
+    if playing and _PAUSE.match(t):        # раньше «поставь …»: «поставь музыку на паузу» — не песня
+        return "pause", None
     if _FAV_CLEAR.match(t):
         return "fav_clear", None
     if _FAV_ADD.match(t):
@@ -205,6 +222,8 @@ def command(text: str, playing: bool) -> tuple[str, float | str | None] | None:
             return "stop", None
         if _NEXT.match(t):
             return "next", None
+        if _PREV.match(t):
+            return "prev", None
         if _LOUDER.match(t):
             return "louder", None
         if _QUIETER.match(t):
@@ -224,7 +243,7 @@ _VOICE_ADV = r"(?:по)?(?:громче|тише)"
 _VOICE = re.compile(rf"^(?:говори|разговаривай|отвечай)\s+{_VOICE_ADV}$|^{_VOICE_ADV}\s+говори$"
                     rf"|^(?:сделай\s+)?(?:свой\s+|твой\s+)?голос\s+{_VOICE_ADV}$")
 _VOICE_WORD = re.compile(r"\s*\bголос\w*")
-VOICE_MIN = 20                     # % — как VOICE_MIN в firmware/terminal/config.h
+VOICE_MIN = 5                      # % — как VOICE_MIN в firmware/terminal/config.h
 
 
 def voice_command(text: str, playing: bool, now: int) -> tuple[int | None, str] | None:
@@ -271,7 +290,10 @@ class Music:
         self._stop = threading.Event()
         self._run_ev = threading.Event()              # снят = пауза
         self._skip = False
-        self._flushed = False                         # терминал сбросил кольцо: запас с нуля
+        self._back = False                            # с _skip: не следующий, а предыдущий
+        self.held = False                             # пауза по просьбе («пауза»), не на время вопроса
+        self._hold_timer: threading.Timer | None = None
+        self._flushed = False                        # терминал сбросил кольцо: запас с нуля
         self._thread: threading.Thread | None = None
         self._proc: subprocess.Popen | None = None
         self.current: Track | Video | None = None    # что играет: песня библиотеки или ролик (не радио)
@@ -354,8 +376,40 @@ class Music:
         self._flushed = True
         self._run_ev.set()
 
+    def hold(self):
+        """«Пауза»: стоять (кадры не идут) до release() — или HOLD_S, потом выключить."""
+        self._run_ev.clear()
+        self.held = True
+        if self._hold_timer:
+            self._hold_timer.cancel()
+        self._hold_timer = threading.Timer(HOLD_S, self._hold_expired)
+        self._hold_timer.daemon = True
+        self._hold_timer.start()
+
+    def release(self):
+        """Снять с паузы (играть начнёт resume())."""
+        self.held = False
+        if self._hold_timer:
+            self._hold_timer.cancel()
+            self._hold_timer = None
+
+    def _hold_expired(self):
+        if self.held:
+            print(f"  🎵 на паузе {HOLD_S // 60} мин — выключаю")
+            self.stop()
+
     def next(self):
         """Следующий трек / станция (сразу после resume)."""
+        self._back = False
+        self._skip = True
+        proc = self._proc
+        if proc:
+            proc.kill()
+
+    def previous(self):
+        """Предыдущий трек (тот, что играл перед этим, и при перемешивании) / станция.
+        На первом треке — он же сначала."""
+        self._back = True
         self._skip = True
         proc = self._proc
         if proc:
@@ -393,6 +447,7 @@ class Music:
             self._thread.join(timeout=5)
         self._thread = None
         self.current = None
+        self.release()
 
     def _send(self, data: bytes):
         chunk = int(self.rate * CHUNK_S) * 2          # большой буфер — кадрами обычного размера
@@ -431,6 +486,7 @@ class Music:
         prebuf = int(self.rate * PREBUF_S) * 2
         buf, need, fails, played = bytearray(first), True, 0, 0.0
         same = False                                  # оборвалась после долгой игры — ту же ещё раз
+        back = False                                  # «предыдущая»: по списку назад
         while not self._stop.is_set():
             proc = self._proc
             if proc is None:                          # оборвалась / «следующая» — дальше по списку
@@ -439,7 +495,7 @@ class Music:
                     self._on_end()
                     break
                 if not same:
-                    i = (i + 1) % len(stations)
+                    i = (i + (-1 if back else 1)) % len(stations)
                 same = False
                 first = self._open(stations[i])
                 if first is None:
@@ -452,7 +508,8 @@ class Music:
                 if not self._skip and played < 30:   # заиграла и тут же умерла — это сбой
                     fails += 1
                 same = not self._skip and played >= 30   # просто оборвалась — переподключиться
-                self._skip = False
+                back = self._skip and self._back
+                self._skip = self._back = False
                 proc.kill()
                 proc.wait()
                 self._proc = None
@@ -483,11 +540,26 @@ class Music:
         """Треки подряд (файлы или ролики): items — (название, вход ffmpeg)."""
         chunk = int(self.rate * CHUNK_S) * 2          # байт PCM 16 бит моно на кадр
         t0, sent = time.monotonic(), 0.0              # sent — секунд звука отправлено
-        for label, source in items:
-            if self._stop.is_set():
-                break
+        # Сыгранное (название, вход ffmpeg, current) — для «предыдущей»; pos — что играет.
+        # После «назад» «дальше» идёт снова по истории, потом — новые из items.
+        played: list[tuple[str, list[str], Track | Video | None]] = []
+        pos = -1
+        while not self._stop.is_set():
+            if self._skip and self._back:
+                pos = max(-1, pos - 2)                # на первом треке — он же сначала
+            self._skip = self._back = False
+            if pos + 1 < len(played):
+                pos += 1
+                label, source, self.current = played[pos]
+            else:
+                nxt = next(items, None)
+                if nxt is None:
+                    break
+                label, source = nxt
+                played.append((label, source, self.current))
+                del played[:max(0, len(played) - HISTORY)]
+                pos = len(played) - 1
             print(f"  🎵 {label}")
-            self._skip = False
             self._proc = subprocess.Popen(
                 ["ffmpeg", "-v", "error", *source, "-af", LOUDNORM,
                  "-f", "s16le", "-ac", "1", "-ar", str(self.rate), "-"],

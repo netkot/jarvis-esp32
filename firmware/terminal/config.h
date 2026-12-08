@@ -27,6 +27,9 @@ static const int BAT_LED_PCT = 20;              // at this charge and below (0 =
 static const int BAT_LED_PIXEL = 0;             // the edge pixel at DIN (7 = the other edge)
 static const uint32_t BAT_LED_MS = 3000;        // one slow blink
 static const uint8_t BAT_LED_RED = 40;          // peak, of 255 at the default brightness
+static const uint32_t TIMER_RING_MS = 60000;    // a due timer rings this long unless silenced (timer.cpp)
+static const int TIMER_RING_AMP = 16000;        // its chimes: 3x the signal tones (+9 dB), and not cut by the voice volume
+static const uint32_t MUSIC_HOLD_MS = 30 * 60000;   // music on "пауза" longer than this: off (as server/music.py HOLD_S)
 
 static const uint32_t MIC_RATE = 16000;        // what the server's STT expects
 static const int MIC_GAIN = 8;                 // 24 -> 16 bit, then x8 (checked with GigaAM)
@@ -34,7 +37,7 @@ static const uint32_t DEFAULT_TTS_RATE = 24000;  // until STATE brings tts_rate
 
 // The crackle of Oct-Nov 2026 was the amp's supply: the board's 5V pin is input-only until the
 // IN-OUT jumper is bridged, so the MAX98357A lived on ~1.75 V (hardware/audio-distortion.md).
-static const int VOICE_MIN = 20;     // the lowest voice volume by voice command, % (AudioOut::setVoice)
+static const int VOICE_MIN = 5;      // the lowest voice volume by voice command, % (AudioOut::setVoice)
 static const int PLAY_VOLUME = 100;  // percent of full scale: clean up to 100% once the amp got 5 V (IN-OUT jumper, 2026-11-10)
 static const int PLAY_HPF_HZ = 150;  // speaker high-pass
 static const int PLAY_LIMIT = 0;     // output peak cap, percent of full scale (0 = off)
@@ -135,7 +138,7 @@ static const uint32_t LIBRARY_REFRESH_MS = 15 * 60000;  // re-read the catalogue
 #define HOME_CITY_LON -0.1278f
 #endif
 static const char TIMEZONE[] = TZ_POSIX;
-static const char FW_VERSION[] = "terminal-0.35";   // server/ota.py reads it from here
+static const char FW_VERSION[] = "terminal-0.40";   // server/ota.py reads it from here
 // Wi-Fi and the setup point (net.cpp)
 static const uint32_t WIFI_PROMPT_MS = 30000;         // no Wi-Fi this long -> "нажми кнопку, чтобы настроить"
 static const uint32_t WIFI_PROMPT_REPEAT_MS = 5 * 60000;

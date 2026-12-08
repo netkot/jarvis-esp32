@@ -11,6 +11,7 @@
 #include "config.h"
 #include "secrets.h"
 #include "settings.h"
+#include "led.h"
 
 // Keep the bootloader's "pending verify" state: we decide ourselves (Ota::confirm).
 // extern "C": the core's weak default lives in esp32-hal-misc.c; a C++ definition gets a
@@ -130,6 +131,7 @@ void install() {
   uint32_t lastData = millis(), lastLog = 0;
   bool ok = true;
   while (got < (size_t)len) {
+    Led::absorb(got / (float)len);           // shows only when the frame changed
     size_t avail = s->available();
     if (!avail) {
       if (!http.connected() || millis() - lastData > 15000) {

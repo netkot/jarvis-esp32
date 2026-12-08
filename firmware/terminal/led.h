@@ -22,6 +22,8 @@ void breathe(uint32_t darkMs, uint32_t blinkMs, uint8_t r, uint8_t g, uint8_t b)
 void scan();                                          // thinking: a blue dot runs out and back
 void scanner();                                       // recording: red KITT scanner over the whole strip
 void mouth(int level);                                // speech: a green bar opens from the centre with the voice
+void alarm();                                         // a timer is due: yellow checkerboard, odd / even in turn
+void absorb(float progress);                          // OTA: blue lights run in from the edges, swallowed by the centre
 // Over the frame just drawn: pixel i pulses slowly in red (low battery) and the frame is shown
 void blinkEdge(int i, uint32_t periodMs, uint8_t red);
 

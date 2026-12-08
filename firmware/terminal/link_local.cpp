@@ -9,12 +9,13 @@
 #include "ota.h"
 #include "link.h"
 #include "battery.h"
+#include "timer.h"
 
 namespace {
 
 // Protocol frame types (server/protocol.py)
-enum : uint8_t { HELLO = 0x01, AUDIO = 0x02, END = 0x03, STOP = 0x04, BATTERY = 0x05,
-                 STATE = 0x10, TTS_AUDIO = 0x11, TTS_END = 0x12, TEXT = 0x13, OTA = 0x14, LED = 0x15, VOICE = 0x16 };
+enum : uint8_t { HELLO = 0x01, AUDIO = 0x02, END = 0x03, STOP = 0x04, BATTERY = 0x05, TIMERS = 0x06,
+                 STATE = 0x10, TTS_AUDIO = 0x11, TTS_END = 0x12, TEXT = 0x13, OTA = 0x14, LED = 0x15, VOICE = 0x16, TIMER = 0x17 };
 
 NetworkClient tcp;
 WsClient ws(tcp);
@@ -24,6 +25,7 @@ uint32_t endSentAt = 0;    // END sent and no frame back yet (0 = not waiting)
 uint32_t lastPing = 0;
 uint32_t batterySentAt = 0;
 int batterySent = -2;      // percent last sent (-1 = "no battery"), -2 = nothing sent on this link
+uint32_t timersSent = 0;   // Timer::version() last reported (0 = nothing on this link)
 Preferences prefs;         // NVS: music volume, LED settings
 
 void sendFrame(uint8_t type, const uint8_t *payload = nullptr, size_t len = 0) {
@@ -41,6 +43,16 @@ void sendBattery() {
   sendFrame(BATTERY, (const uint8_t *)buf, len);
   batterySent = pct;
   batterySentAt = millis();
+}
+
+// The timers, for "сколько осталось" (server/timer.py): on connect and after every change.
+void sendTimers() {
+  if (Timer::version() == timersSent) return;
+  String j = "{\"left\":[";
+  for (int i = 0; i < Timer::count(); i++) j += (i ? "," : "") + String(Timer::left(i));
+  j += String("],\"ringing\":") + (Timer::ringing() ? "true}" : "false}");
+  sendFrame(TIMERS, (const uint8_t *)j.c_str(), j.length());
+  timersSent = Timer::version();
 }
 
 void onMessage(uint8_t opcode, const uint8_t *data, size_t len) {
@@ -94,6 +106,13 @@ void onMessage(uint8_t opcode, const uint8_t *data, size_t len) {
       if (doc["volume"].is<int>()) Serial.printf("[voice] volume %d%%\n", AudioOut::setVoice(doc["volume"]));
       break;
     }
+    case TIMER: {                             // "поставь таймер на 5 минут" (server/timer.py)
+      JsonDocument doc;
+      if (deserializeJson(doc, p, n)) break;
+      if (doc["add"].is<uint32_t>()) Timer::add(doc["add"]);
+      if (doc["cancel"] == true) Timer::cancel();
+      break;
+    }
     case OTA:                                 // installed in loop() once the terminal is idle
       Ota::offer(p, n);
       break;
@@ -128,6 +147,8 @@ bool LinkLocal::connect() {
   endSentAt = 0;
   batterySent = -2;
   sendBattery();
+  timersSent = 0;
+  sendTimers();
   Serial.printf("[link] connected to ws://%s:%u\n", Settings::serverHost(), SERVER_PORT);
   return true;
 }
@@ -149,6 +170,7 @@ void LinkLocal::poll() {
     lastPing = millis();
   }
   sendBattery();
+  sendTimers();
   ws.poll(onMessage);
 }
 

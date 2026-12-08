@@ -11,6 +11,7 @@
 #include "music.h"
 #include "tuya.h"
 #include "battery.h"
+#include "timer.h"
 
 namespace {
 
@@ -70,8 +71,28 @@ const char DEFINITIONS[] = R"([
 {"type":"function","name":"next_track",
  "description":"Следующая песня или станция («следующая», «дальше», «переключи», «другую»).",
  "parameters":{"type":"object","properties":{}}},
+{"type":"function","name":"previous_track",
+ "description":"Предыдущая песня или станция — та, что играла перед этой («предыдущая», «прошлую», «назад», «верни прошлую»).",
+ "parameters":{"type":"object","properties":{}}},
+{"type":"function","name":"set_timer",
+ "description":"Поставить таймер («поставь таймер на 5 минут», «засеки полчаса», «таймер на 1 час 20 минут»). Когда время выйдет, колонка зазвенит сама. Если время не назвали — спроси, на сколько.",
+ "parameters":{"type":"object","properties":{
+  "seconds":{"type":"integer","description":"Длительность в секундах: 5 минут = 300, полчаса = 1800, полторы минуты = 90."}},
+  "required":["seconds"]}},
+{"type":"function","name":"timer_state",
+ "description":"Сколько осталось на таймерах («сколько осталось?», «сколько на таймере?»).",
+ "parameters":{"type":"object","properties":{}}},
+{"type":"function","name":"cancel_timer",
+ "description":"Отменить все таймеры («отмени таймер», «выключи таймер»).",
+ "parameters":{"type":"object","properties":{}}},
 {"type":"function","name":"now_playing",
  "description":"Что сейчас играет: песня с исполнителем или станция («что играет?», «что за песня?»).",
+ "parameters":{"type":"object","properties":{}}},
+{"type":"function","name":"pause_music",
+ "description":"Поставить музыку или радио на паузу, чтобы потом продолжить с того же места («пауза», «поставь на паузу», «приостанови»). Не путай со стопом.",
+ "parameters":{"type":"object","properties":{}}},
+{"type":"function","name":"resume_music",
+ "description":"Продолжить музыку, стоящую на паузе («продолжи», «играй дальше», «сними с паузы»; «включи музыку», пока она на паузе).",
  "parameters":{"type":"object","properties":{}}},
 {"type":"function","name":"stop_music",
  "description":"Выключить музыку или радио («стоп», «хватит», «выключи музыку»).",
@@ -80,7 +101,7 @@ const char DEFINITIONS[] = R"([
  "description":"Громкость: музыки и радио или твоего голоса. «Громче» / «тише» — на шаг; число — в процентах. Чью громкость менять, решает сама функция, если не уточнили.",
  "parameters":{"type":"object","properties":{
   "target":{"type":"string","enum":["music","voice"],"description":"Только если уточнили: music — «музыку тише», «радио громче»; voice — «говори тише», «твой голос громче». Без уточнения не указывай: тогда музыка, если играет, иначе голос."},
-  "percent":{"type":"integer","description":"Громкость 20–100, если названо число или «на максимум» (100)."},
+  "percent":{"type":"integer","description":"Громкость 5–100, если названо число или «на максимум» (100)."},
   "change":{"type":"string","enum":["louder","quieter"],"description":"Или «громче» / «тише» без числа."}}}},
 {"type":"function","name":"remember",
  "description":"Запомнить надолго короткий факт о пользователе или доме, когда просят запомнить или когда пользователь сообщает о себе то, что пригодится потом.",
@@ -373,6 +394,40 @@ String nextTrack() {
   return (radio ? "Включена станция «" : "Включена песня «") + name + "».";
 }
 
+String previousTrack() {
+  if (!Music::on()) return "Музыка не играет.";
+  bool radio = Music::radio();
+  String name = Music::previous();
+  if (!name.length()) return radio ? "Станция не открылась, радио выключено." : "Песня не открылась, музыка выключена.";
+  return (radio ? "Включена станция «" : "Включена песня «") + name + "».";
+}
+
+String setTimer(JsonDocument &args) {
+  long sec = args["seconds"] | 0L;
+  if (sec <= 0 || sec > 24L * 3600) return "Не поставлен: нужна длительность от секунды до суток.";
+  if (!Timer::add(sec)) return "Не поставлен: уже идут " + String(Timer::MAX) + " таймеров.";
+  return "Таймер на " + Timer::spoken(sec) + " поставлен. Скажи коротко: «Поставил таймер на …», время словами.";
+}
+
+String cancelTimer() {
+  int n = Timer::cancel();
+  return n ? "Отменено таймеров: " + String(n) + "." : "Таймеров не было.";
+}
+
+String pauseMusic() {
+  if (!Music::on()) return "Музыка не играет.";
+  if (Music::held()) return "Музыка и так на паузе.";
+  Music::hold();
+  return "На паузе. Скажи только «Пауза.»";
+}
+
+String resumeMusic() {
+  if (!Music::on()) return "Музыка не играет: продолжать нечего.";
+  if (!Music::held()) return "Музыка и не стояла на паузе.";
+  Music::release();
+  return "Музыка продолжится после ответа. Ничего не говори или скажи одно слово «Продолжаю.»";
+}
+
 String nowPlaying() {
   if (!Music::on()) return "Сейчас ничего не играет.";
   return (Music::radio() ? "Играет станция «" : "Играет песня «") + Music::nowPlaying() + "».";
@@ -510,6 +565,12 @@ String Tools::call(const char *name, const char *argsJson) {
   if (!strcmp(name, "play_music")) return playMusic(args);
   if (!strcmp(name, "play_radio")) return playRadio(args);
   if (!strcmp(name, "next_track")) return nextTrack();
+  if (!strcmp(name, "previous_track")) return previousTrack();
+  if (!strcmp(name, "pause_music")) return pauseMusic();
+  if (!strcmp(name, "resume_music")) return resumeMusic();
+  if (!strcmp(name, "set_timer")) return setTimer(args);
+  if (!strcmp(name, "timer_state")) return Timer::describe();
+  if (!strcmp(name, "cancel_timer")) return cancelTimer();
   if (!strcmp(name, "now_playing")) return nowPlaying();
   if (!strcmp(name, "stop_music")) return stopMusic();
   if (!strcmp(name, "set_volume")) return setVolume(args);

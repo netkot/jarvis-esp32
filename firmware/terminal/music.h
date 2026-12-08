@@ -17,9 +17,13 @@ String playRadio(const char *name, const char *genre, String *why);
 // first track's "artist — title", or "" when none opened.
 String playTracks(const Library::Match &m);
 String next();                // the next station / track, as play*(); "" = none left / none opened
+String previous();            // the one before (on the first: it again), as next()
 bool stop();                  // false: nothing was on
 void pause();                 // a turn starts: nothing more from the player once this returns
-bool resume();                // the turn is over: go on if something is on; true = it is
+bool resume();                // the turn is over: go on if something is on (and not held); true = it is
+bool hold();                  // "пауза": stays paused after the turn, until release() (MUSIC_HOLD_MS: off)
+bool release();               // "продолжи": true = playing again
+bool held();
 bool on();                    // something is on: playing or waiting for a turn to end
 bool playing();               // ...and playing now
 bool radio();                 // what is on is the radio (else the library)
